@@ -134,7 +134,23 @@ export class STTSettingTab extends PluginSettingTab {
         PROVIDER_PRESETS.forEach((preset) => {
           dropdown.addOption(preset.id, preset.name);
         });
-        dropdown.setValue(this.plugin.settings.localWhisperManaged ? 'whisper_cpp_managed' : 'custom');
+        const activePreset = this.plugin.settings.localWhisperManaged
+          ? PROVIDER_PRESETS.find((p) => p.id === 'whisper_cpp_managed')
+          : PROVIDER_PRESETS.find((p) => {
+              if (p.config.localWhisperManaged) return false;
+              const mode = p.config.connectionMode || 'http';
+              if ((this.plugin.settings.connectionMode || 'http') !== mode) return false;
+              if (mode === 'websocket') {
+                return Boolean(
+                  p.config.wsEndpointUrl &&
+                    this.plugin.settings.wsEndpointUrl === p.config.wsEndpointUrl,
+                );
+              }
+              return Boolean(
+                p.config.endpointUrl && this.plugin.settings.endpointUrl === p.config.endpointUrl,
+              );
+            });
+        dropdown.setValue(activePreset?.id ?? 'custom');
         dropdown.onChange(async (value) => {
           const preset = PROVIDER_PRESETS.find((p) => p.id === value);
           if (preset) {
