@@ -112,6 +112,10 @@ function filterSttModels(models: string[], isGemini: boolean): string[] {
 }
 
 export async function fetchAvailableModels(settings: STTSettings): Promise<string[]> {
+    if (settings.localWhisperManaged) {
+        return [];
+    }
+
     const endpoint = settings.connectionMode === 'websocket' ? settings.wsEndpointUrl : settings.endpointUrl;
     if (!endpoint) {
         return [];
@@ -121,6 +125,11 @@ export async function fetchAvailableModels(settings: STTSettings): Promise<strin
     try {
         urlObj = new URL(endpoint);
     } catch {
+        return [];
+    }
+
+    // whisper.cpp local server (/inference) uses a single fixed model loaded at startup
+    if (urlObj.pathname.endsWith('/inference')) {
         return [];
     }
 

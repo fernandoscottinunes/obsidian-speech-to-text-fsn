@@ -12,6 +12,7 @@ import { calculateRms, getVuMeterBars } from './audio/vuMeter';
 import { cleanTranscript, updateTail } from './text/textCleaner';
 import { formatSmartPunctuation } from './text/punctuationFormatter';
 import { sendChunk } from './api/sttClient';
+import { LocalWhisperManager } from './api/localWhisperManager';
 import { TranscriptionQueue } from './api/transcriptionQueue';
 import { WebSocketStreamingClient } from './api/streamingClient';
 import { RecorderNodeSetup, setupAudioRecorderNode } from './audio/workletRecorder';
@@ -42,6 +43,7 @@ export default class SpeechToTextPlugin extends Plugin {
   settings!: STTSettings;
   transcriptionQueue!: TranscriptionQueue;
   streamingClient!: WebSocketStreamingClient;
+  localWhisperManager = new LocalWhisperManager();
   vadDetector!: VoiceActivityDetector;
   baseOffset: number | null = null;
   private lastVuMeterUpdate = 0;
@@ -151,6 +153,25 @@ export default class SpeechToTextPlugin extends Plugin {
         this.isTranscribing = false;
         return;
       }
+    } else if (this.settings.localWhisperManaged) {
+      try {
+        new Notice(this.t('localWhisperStartingNotice'), 3500);
+        this.updateStatusBar(this.t('localWhisperStartingNotice'));
+        await this.localWhisperManager.start({
+          serverPath: this.settings.localWhisperServerPath,
+          modelPath: this.settings.localWhisperModelPath,
+          port: this.settings.localWhisperPort,
+          threads: this.settings.localWhisperThreads,
+          language: this.settings.language,
+        });
+      } catch (localErr: any) {
+        const msg = localErr?.message || String(localErr);
+        console.error('Speech-to-Text: Failed to start local whisper-server:', localErr);
+        new Notice(this.t('localWhisperStartError', { error: msg }), 7000);
+        this.updateStatusBar(this.t('statusError', { message: msg }));
+        this.isTranscribing = false;
+        return;
+      }
     }
 
     try {
@@ -214,6 +235,7 @@ export default class SpeechToTextPlugin extends Plugin {
     if (this.streamingClient) {
       this.streamingClient.disconnect();
     }
+    this.localWhisperManager.stop();
 
     this.pendingControllers.forEach((controller) => controller.abort());
     this.pendingControllers = [];
@@ -587,6 +609,7 @@ export default class SpeechToTextPlugin extends Plugin {
 
   onunload() {
     this.stopTranscription();
+    this.localWhisperManager.stop();
   }
 
   private markRecording(active: boolean) {

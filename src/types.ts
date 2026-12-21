@@ -26,6 +26,11 @@ export interface STTSettings {
   defaultAudioSourceId: string;
   enablePunctuationCommands: boolean;
   autoCapitalize: boolean;
+  localWhisperManaged: boolean;
+  localWhisperServerPath: string;
+  localWhisperModelPath: string;
+  localWhisperPort: number;
+  localWhisperThreads: number;
 }
 
 export type UILang = 'en' | 'pt';
@@ -55,4 +60,9 @@ export const DEFAULT_SETTINGS: STTSettings = {
   defaultAudioSourceId: '',
   enablePunctuationCommands: true,
   autoCapitalize: true,
+  localWhisperManaged: false,
+  localWhisperServerPath: '',
+  localWhisperModelPath: '',
+  localWhisperPort: 8080,
+  localWhisperThreads: 4,
 };

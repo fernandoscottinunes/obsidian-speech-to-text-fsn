@@ -1,6 +1,16 @@
 import { App, Notice, PluginSettingTab, Setting } from 'obsidian';
 import { PROVIDER_PRESETS } from '../api/providerPresets';
 import { fetchAvailableModels } from '../api/sttClient';
+import {
+  deleteInstalledModel,
+  downloadModel,
+  findWhisperServerExecutable,
+  getManagedBinDir,
+  getModelFilePath,
+  getPluginDataDir,
+  installWhisperServer,
+  WHISPER_MODELS,
+} from '../api/localWhisperAssets';
 import type SpeechToTextPlugin from '../main';
 
 export class STTSettingTab extends PluginSettingTab {
@@ -124,7 +134,7 @@ export class STTSettingTab extends PluginSettingTab {
         PROVIDER_PRESETS.forEach((preset) => {
           dropdown.addOption(preset.id, preset.name);
         });
-        dropdown.setValue('custom');
+        dropdown.setValue(this.plugin.settings.localWhisperManaged ? 'whisper_cpp_managed' : 'custom');
         dropdown.onChange(async (value) => {
           const preset = PROVIDER_PRESETS.find((p) => p.id === value);
           if (preset) {
@@ -135,6 +145,199 @@ export class STTSettingTab extends PluginSettingTab {
           }
         });
       });
+
+    if (this.plugin.settings.localWhisperManaged) {
+      containerEl.createEl('h3', { text: t('localWhisperSectionTitle') });
+
+      const vaultBasePath = (this.app.vault.adapter as any)?.getBasePath?.() || '';
+      const pluginDir = vaultBasePath
+        ? getPluginDataDir(vaultBasePath, this.plugin.manifest.id)
+        : '';
+      const detectedExe = pluginDir
+        ? findWhisperServerExecutable(getManagedBinDir(pluginDir))
+        : null;
+      const currentExe = this.plugin.settings.localWhisperServerPath || detectedExe || '';
+
+      const engineSetting = new Setting(containerEl)
+        .setName(t('localWhisperEngineStatusName'))
+        .setDesc(
+          currentExe
+            ? t('localWhisperEngineInstalled', { path: currentExe })
+            : t('localWhisperEngineNotInstalled'),
+        );
+
+      engineSetting.addButton((button) => {
+        button
+          .setButtonText(t('localWhisperInstallBtn'))
+          .setCta()
+          .onClick(async () => {
+            if (!pluginDir) {
+              new Notice(t('localWhisperInstallError', { error: 'Vault path unavailable' }), 6000);
+              return;
+            }
+            button.setDisabled(true);
+            button.setButtonText(t('localWhisperInstallingBtn'));
+            try {
+              const exePath = await installWhisperServer(
+                pluginDir,
+                (progress) => {
+                  if (progress.percent !== null) {
+                    engineSetting.setDesc(`Downloading whisper-server... ${progress.percent}%`);
+                  }
+                },
+                (statusMsg) => {
+                  engineSetting.setDesc(statusMsg);
+                },
+              );
+              this.plugin.settings.localWhisperServerPath = exePath;
+              await this.plugin.saveSettings();
+              new Notice(t('localWhisperInstallSuccess'), 5000);
+              this.display();
+            } catch (err: any) {
+              const msg = err?.message || String(err);
+              new Notice(t('localWhisperInstallError', { error: msg }), 7000);
+              engineSetting.setDesc(t('localWhisperInstallError', { error: msg }));
+              button.setDisabled(false);
+              button.setButtonText(t('localWhisperInstallBtn'));
+            }
+          });
+      });
+
+      containerEl.createEl('h4', { text: t('localWhisperModelsTitle') });
+
+      for (const model of WHISPER_MODELS) {
+        const modelPath = pluginDir ? getModelFilePath(pluginDir, model) : '';
+        const isInstalled =
+          Boolean(modelPath) &&
+          (() => {
+            try {
+              // eslint-disable-next-line @typescript-eslint/no-var-requires
+              return require('fs').existsSync(modelPath);
+            } catch {
+              return false;
+            }
+          })();
+        const isActive =
+          isInstalled && this.plugin.settings.localWhisperModelPath === modelPath;
+
+        const statusLabel = isActive
+          ? t('localWhisperModelActive')
+          : isInstalled
+            ? t('localWhisperModelInstalled')
+            : t('localWhisperModelNotInstalled');
+
+        const modelSetting = new Setting(containerEl)
+          .setName(`${model.label} (${model.sizeLabel})`)
+          .setDesc(statusLabel);
+
+        if (isInstalled) {
+          if (!isActive) {
+            modelSetting.addButton((button) =>
+              button.setButtonText(t('localWhisperModelUseBtn')).onClick(async () => {
+                this.plugin.settings.localWhisperModelPath = modelPath;
+                await this.plugin.saveSettings();
+                this.display();
+              }),
+            );
+          }
+          modelSetting.addButton((button) =>
+            button.setButtonText(t('localWhisperModelDeleteBtn')).onClick(async () => {
+              if (!pluginDir) return;
+              deleteInstalledModel(pluginDir, model);
+              if (this.plugin.settings.localWhisperModelPath === modelPath) {
+                this.plugin.settings.localWhisperModelPath = '';
+                await this.plugin.saveSettings();
+              }
+              new Notice(t('localWhisperModelDeletedNotice', { name: model.id }), 3500);
+              this.display();
+            }),
+          );
+        } else {
+          modelSetting.addButton((button) =>
+            button.setButtonText(t('localWhisperModelDownloadBtn')).onClick(async () => {
+              if (!pluginDir) {
+                new Notice(t('localWhisperModelError', { error: 'Vault path unavailable' }), 6000);
+                return;
+              }
+              button.setDisabled(true);
+              try {
+                const downloadedPath = await downloadModel(pluginDir, model, (progress) => {
+                  if (progress.percent !== null) {
+                    modelSetting.setDesc(`Downloading... ${progress.percent}%`);
+                  }
+                });
+                this.plugin.settings.localWhisperModelPath = downloadedPath;
+                await this.plugin.saveSettings();
+                new Notice(t('localWhisperModelDownloadedNotice', { name: model.id }), 5000);
+                this.display();
+              } catch (err: any) {
+                const msg = err?.message || String(err);
+                new Notice(t('localWhisperModelError', { error: msg }), 7000);
+                modelSetting.setDesc(t('localWhisperModelError', { error: msg }));
+                button.setDisabled(false);
+              }
+            }),
+          );
+        }
+      }
+
+      new Setting(containerEl)
+        .setName(t('localWhisperServerPathName'))
+        .setDesc(t('localWhisperServerPathDesc'))
+        .addText((text) =>
+          text
+            .setPlaceholder('C:\\whisper\\whisper-server.exe')
+            .setValue(this.plugin.settings.localWhisperServerPath)
+            .onChange(async (value) => {
+              this.plugin.settings.localWhisperServerPath = value.trim();
+              await this.plugin.saveSettings();
+            }),
+        );
+
+      new Setting(containerEl)
+        .setName(t('localWhisperModelPathName'))
+        .setDesc(t('localWhisperModelPathDesc'))
+        .addText((text) =>
+          text
+            .setPlaceholder('C:\\whisper\\models\\ggml-base-q5_1.bin')
+            .setValue(this.plugin.settings.localWhisperModelPath)
+            .onChange(async (value) => {
+              this.plugin.settings.localWhisperModelPath = value.trim();
+              await this.plugin.saveSettings();
+            }),
+        );
+
+      new Setting(containerEl)
+        .setName(t('localWhisperPortName'))
+        .setDesc(t('localWhisperPortDesc'))
+        .addText((text) =>
+          text
+            .setPlaceholder('8080')
+            .setValue(String(this.plugin.settings.localWhisperPort || 8080))
+            .onChange(async (value) => {
+              const parsed = parseInt(value.trim(), 10);
+              const port = Number.isFinite(parsed) && parsed > 0 ? parsed : 8080;
+              this.plugin.settings.localWhisperPort = port;
+              this.plugin.settings.endpointUrl = `http://127.0.0.1:${port}/inference`;
+              await this.plugin.saveSettings();
+            }),
+        );
+
+      new Setting(containerEl)
+        .setName(t('localWhisperThreadsName'))
+        .setDesc(t('localWhisperThreadsDesc'))
+        .addText((text) =>
+          text
+            .setPlaceholder('4')
+            .setValue(String(this.plugin.settings.localWhisperThreads || 4))
+            .onChange(async (value) => {
+              const parsed = parseInt(value.trim(), 10);
+              this.plugin.settings.localWhisperThreads =
+                Number.isFinite(parsed) && parsed > 0 ? parsed : 4;
+              await this.plugin.saveSettings();
+            }),
+        );
+    }
 
     new Setting(containerEl)
       .setName(t('settingModeName'))
