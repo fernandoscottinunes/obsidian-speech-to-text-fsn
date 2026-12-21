@@ -46,6 +46,20 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
         },
     },
     {
+        id: 'gemini',
+        name: 'Google Gemini (Interactions API - Transcribe)',
+        description:
+            'API oficial do Google Gemini (gemini-3.5-transcribe). Envia áudio em JSON com x-goog-api-key.',
+        config: {
+            connectionMode: 'http',
+            endpointUrl: 'https://generativelanguage.googleapis.com/v1beta/interactions',
+            model: 'gemini-3.5-transcribe',
+            useFormData: false,
+            fileField: 'file',
+            textField: 'text',
+        },
+    },
+    {
         id: 'local_whisper',
         name: 'Whisper Local (Faster-Whisper / LocalAI / Whisper.cpp)',
         description: 'Servidor local na sua própria máquina (ex.: localhost:8000).',

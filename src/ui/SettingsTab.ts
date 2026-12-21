@@ -1,5 +1,6 @@
 import { App, Notice, PluginSettingTab, Setting } from 'obsidian';
 import { PROVIDER_PRESETS } from '../api/providerPresets';
+import { fetchAvailableModels } from '../api/sttClient';
 import type SpeechToTextPlugin from '../main';
 
 export class STTSettingTab extends PluginSettingTab {
@@ -234,18 +235,135 @@ export class STTSettingTab extends PluginSettingTab {
           });
       });
 
-    new Setting(containerEl)
+    const modelSetting = new Setting(containerEl)
       .setName(t('settingModelName'))
-      .setDesc(t('settingModelDesc'))
-      .addText((text) =>
-        text
-          .setPlaceholder('whisper-large-v3')
-          .setValue(this.plugin.settings.model)
-          .onChange(async (value) => {
-            this.plugin.settings.model = value.trim();
-            await this.plugin.saveSettings();
-          }),
-      );
+      .setDesc(t('settingModelDesc'));
+
+    let modelDropdown: any = null;
+    let modelInputEl: HTMLInputElement | null = null;
+    let cachedModels: string[] = [];
+    let isManualModelMode = false;
+
+    const applyModelFieldMode = () => {
+      if (modelDropdown?.selectEl) {
+        modelDropdown.selectEl.style.display = isManualModelMode ? 'none' : '';
+      }
+      if (modelInputEl) {
+        modelInputEl.style.display = isManualModelMode ? '' : 'none';
+        if (isManualModelMode) {
+          modelInputEl.value = this.plugin.settings.model;
+          modelInputEl.focus();
+        }
+      }
+    };
+
+    const syncModelDropdownOptions = (models: string[]) => {
+      if (!modelDropdown) return;
+      modelDropdown.selectEl.empty();
+      const current = this.plugin.settings.model;
+      if (models.length === 0) {
+        if (current) {
+          modelDropdown.addOption(current, current);
+          modelDropdown.setValue(current);
+        } else {
+          modelDropdown.addOption('', '—');
+          modelDropdown.setValue('');
+        }
+        return;
+      }
+      if (current && !models.includes(current)) {
+        modelDropdown.addOption(current, current);
+      }
+      models.forEach((m) => modelDropdown.addOption(m, m));
+      modelDropdown.setValue(current || models[0]);
+    };
+
+    const loadModels = async (showNotice = false) => {
+      try {
+        const models = await fetchAvailableModels(this.plugin.settings);
+        cachedModels = models;
+        syncModelDropdownOptions(models);
+        if (showNotice) {
+          if (models.length > 0) {
+            new Notice(`${models.length} model(s) loaded.`, 4000);
+          } else {
+            new Notice('No models returned by provider.', 4000);
+          }
+        }
+      } catch (err: any) {
+        console.warn('Speech-to-Text: Falha ao carregar modelos:', err);
+        if (showNotice) {
+          new Notice(`Failed to load models: ${err?.message || String(err)}`, 6000);
+        }
+      }
+    };
+
+    modelSetting.addExtraButton((button) => {
+      button
+        .setIcon('refresh-cw')
+        .setTooltip('Refresh model list')
+        .onClick(async () => {
+          button.setDisabled(true);
+          try {
+            await loadModels(true);
+          } finally {
+            button.setDisabled(false);
+          }
+        });
+    });
+
+    modelSetting.addExtraButton((button) => {
+      button
+        .setIcon('pencil')
+        .setTooltip('Edit model manually')
+        .onClick(() => {
+          isManualModelMode = !isManualModelMode;
+          button.setIcon(isManualModelMode ? 'list' : 'pencil');
+          button.setTooltip(isManualModelMode ? 'Select from model list' : 'Edit model manually');
+          if (!isManualModelMode) {
+            syncModelDropdownOptions(cachedModels);
+          }
+          applyModelFieldMode();
+        });
+    });
+
+    modelSetting.addDropdown((dropdown) => {
+      modelDropdown = dropdown;
+      syncModelDropdownOptions(cachedModels);
+      dropdown.onChange(async (value) => {
+        if (!value) return;
+        this.plugin.settings.model = value;
+        if (modelInputEl) {
+          modelInputEl.value = value;
+        }
+        await this.plugin.saveSettings();
+      });
+    });
+
+    modelSetting.addText((text) => {
+      modelInputEl = text.inputEl;
+      text
+        .setPlaceholder('whisper-large-v3')
+        .setValue(this.plugin.settings.model)
+        .onChange(async (value) => {
+          this.plugin.settings.model = value.trim();
+          await this.plugin.saveSettings();
+        });
+    });
+
+    applyModelFieldMode();
+
+    const activeEndpoint =
+      this.plugin.settings.connectionMode === 'websocket'
+        ? this.plugin.settings.wsEndpointUrl
+        : this.plugin.settings.endpointUrl;
+    const isLocalOrDeepgram =
+      activeEndpoint.includes('localhost') ||
+      activeEndpoint.includes('127.0.0.1') ||
+      activeEndpoint.includes('deepgram.com');
+    if (activeEndpoint && (this.plugin.settings.apiKey || isLocalOrDeepgram)) {
+      void loadModels(false);
+    }
 
     new Setting(containerEl)
       .setName(t('settingLanguageName'))
