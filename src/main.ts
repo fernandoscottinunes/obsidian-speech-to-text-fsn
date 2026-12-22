@@ -196,7 +196,7 @@ export default class SpeechToTextPlugin extends Plugin {
     }
   }
 
-  stopTranscription(showNotice = true) {
+  stopTranscription(showNotice = true, forceAbort = false) {
     if (!this.isTranscribing) return;
 
     if (this.recorderSetup) {
@@ -225,24 +225,59 @@ export default class SpeechToTextPlugin extends Plugin {
     this.activeSourceName = null;
     this.markRecording(false);
 
-    this.sampleBuffers = [];
-    this.samplesCollected = 0;
-    this.lastTranscriptTail = '';
-    this.baseOffset = null;
-    if (this.transcriptionQueue) {
-      this.transcriptionQueue.abort();
-    }
+    this.clearInactivityTimer();
+    this.lastAudioDetectedAt = null;
+    this.isTranscribing = false;
+
     if (this.streamingClient) {
       this.streamingClient.disconnect();
     }
-    this.localWhisperManager.stop();
 
-    this.pendingControllers.forEach((controller) => controller.abort());
-    this.pendingControllers = [];
-    this.clearInactivityTimer();
-    this.lastAudioDetectedAt = null;
+    const canFlush =
+      !forceAbort &&
+      this.settings.connectionMode !== 'websocket' &&
+      this.transcriptionQueue;
 
-    this.isTranscribing = false;
+    if (canFlush) {
+      const minFlushSamples = Math.round(this.targetSampleRate * 0.5);
+      if (this.samplesCollected >= minFlushSamples) {
+        const remainingSamples = takeSamplesFromBuffers(
+          this.sampleBuffers,
+          this.samplesCollected,
+        );
+        const hasSpeech =
+          !this.settings.enableVad ||
+          this.vadDetector.analyze(remainingSamples, this.targetSampleRate).isSpeech;
+        if (hasSpeech) {
+          const wavBlob = encodeWav(remainingSamples, this.targetSampleRate);
+          this.transcriptionQueue.enqueue(wavBlob, 'audio/wav');
+        }
+      }
+    }
+
+    this.sampleBuffers = [];
+    this.samplesCollected = 0;
+
+    if (canFlush && this.transcriptionQueue.pendingCount > 0) {
+      const queue = this.transcriptionQueue;
+      void queue.waitForIdle().finally(() => {
+        if (!this.isTranscribing) {
+          this.lastTranscriptTail = '';
+          this.baseOffset = null;
+          this.localWhisperManager.stop();
+        }
+      });
+    } else {
+      this.lastTranscriptTail = '';
+      this.baseOffset = null;
+      if (this.transcriptionQueue) {
+        this.transcriptionQueue.abort();
+      }
+      this.localWhisperManager.stop();
+      this.pendingControllers.forEach((controller) => controller.abort());
+      this.pendingControllers = [];
+    }
+
     if (showNotice) {
       new Notice(this.t('stopNotice'));
     }
@@ -608,7 +643,7 @@ export default class SpeechToTextPlugin extends Plugin {
   }
 
   onunload() {
-    this.stopTranscription();
+    this.stopTranscription(false, true);
     this.localWhisperManager.stop();
   }
 

@@ -21,6 +21,7 @@ export class TranscriptionQueue {
     private isAborted = false;
     private nextId = 1;
     private activeController: AbortController | null = null;
+    private idleResolvers: Array<() => void> = [];
     private options: TranscriptionQueueOptions;
     private settings: STTSettings;
 
@@ -69,6 +70,8 @@ export class TranscriptionQueue {
             this.isProcessing = false;
             if (!this.isAborted && this.queue.length > 0) {
                 this.processNext();
+            } else {
+                this.resolveIdleWaiters();
             }
         }
     }
@@ -139,6 +142,23 @@ export class TranscriptionQueue {
             this.activeController.abort();
             this.activeController = null;
         }
+        this.resolveIdleWaiters();
+    }
+
+    waitForIdle(): Promise<void> {
+        if (!this.isProcessing && this.queue.length === 0) {
+            return Promise.resolve();
+        }
+        return new Promise((resolve) => {
+            this.idleResolvers.push(resolve);
+        });
+    }
+
+    private resolveIdleWaiters() {
+        if (this.idleResolvers.length === 0) return;
+        const waiters = this.idleResolvers;
+        this.idleResolvers = [];
+        waiters.forEach((resolve) => resolve());
     }
 
     reset() {

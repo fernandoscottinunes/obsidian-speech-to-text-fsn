@@ -107,4 +107,28 @@ describe('TranscriptionQueue', () => {
         expect(queue.pendingCount).toBe(0);
         sendChunkSpy.mockRestore();
     });
+
+    it('should resolve waitForIdle() after queued chunks finish processing', async () => {
+        const processed: number[] = [];
+        const sendChunkSpy = vi.spyOn(sttClient, 'sendChunk').mockImplementation(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 15));
+            return 'ok';
+        });
+
+        const queue = new TranscriptionQueue(DEFAULT_SETTINGS, {
+            onTranscript: (_text, chunkId) => {
+                processed.push(chunkId);
+            },
+            onError: () => undefined,
+            t: (_k) => _k,
+        });
+
+        queue.enqueue(new Blob(['1']));
+        queue.enqueue(new Blob(['2']));
+        await queue.waitForIdle();
+
+        expect(processed).toEqual([1, 2]);
+        expect(queue.pendingCount).toBe(0);
+        sendChunkSpy.mockRestore();
+    });
 });
